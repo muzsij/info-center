@@ -309,6 +309,8 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
             'Configure the Info Center extension',
             'How often to refresh usage data (in seconds)');
 
+        this._buildClaudeSourceGroup(page, settings);
+
         const displayGroup = new Adw.PreferencesGroup({
             title: 'Panel Display',
             description: 'Configure how usage is shown in the top panel',
@@ -390,6 +392,91 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         dropdownGroup.add(compactRow);
 
         this._buildNotificationsGroup(page, settings, 'claude', 'Claude');
+    }
+
+    _buildClaudeSourceGroup(page, settings) {
+        const group = new Adw.PreferencesGroup({
+            title: 'Usage Source',
+            description: 'Where the token for reading Claude usage comes from',
+        });
+        page.add(group);
+
+        const sources = ['credentials', 'desktop', 'web'];
+        const hints = [
+            'Reads Claude Code\'s ~/.claude/.credentials.json and refreshes the ' +
+                'token itself when it expires, writing the new one back. Works ' +
+                'without the CLI running; needs one CLI login while the stored ' +
+                'refresh token is still valid.',
+            'Reads the token Claude Desktop hands to its running Code sessions. ' +
+                'Needs no setup, but only works while a Code session is open in ' +
+                'Claude Desktop.',
+            'Calls claude.ai with your browser\'s sessionKey cookie (copy it from ' +
+                'the browser\'s developer tools on claude.ai). Expires when that ' +
+                'browser session ends.',
+        ];
+
+        const sourceRow = new Adw.ComboRow({
+            title: 'Token Source',
+        });
+        const sourceModel = new Gtk.StringList();
+        sourceModel.append('Claude Code credentials (auto-refresh)');
+        sourceModel.append('Claude Desktop session');
+        sourceModel.append('claude.ai web session');
+        sourceRow.set_model(sourceModel);
+        group.add(sourceRow);
+
+        const sessionKeyRow = new Adw.PasswordEntryRow({
+            title: 'claude.ai sessionKey',
+            show_apply_button: true,
+        });
+        sessionKeyRow.set_text(settings.get_string('claude-session-key'));
+        sessionKeyRow.connect('apply', () => {
+            settings.set_string('claude-session-key', sessionKeyRow.get_text().trim());
+        });
+        group.add(sessionKeyRow);
+
+        const orgRow = new Adw.EntryRow({
+            title: 'Organization UUID (optional)',
+            show_apply_button: true,
+        });
+        orgRow.set_text(settings.get_string('claude-web-org'));
+        orgRow.connect('apply', () => {
+            settings.set_string('claude-web-org', orgRow.get_text().trim());
+        });
+        group.add(orgRow);
+
+        const hint = new Gtk.Label({
+            xalign: 0,
+            wrap: true,
+            css_classes: ['dim-label', 'caption'],
+            margin_start: 12,
+            margin_top: 4,
+        });
+        group.add(hint);
+
+        const sync = () => {
+            const index = Math.max(0,
+                sources.indexOf(settings.get_string('claude-auth-source')));
+            sourceRow.set_selected(index);
+            sourceRow.set_subtitle(hints[index]);
+            const web = sources[index] === 'web';
+            sessionKeyRow.set_visible(web);
+            orgRow.set_visible(web);
+            hint.set_label(web
+                ? 'The organization is picked automatically (the one with a ' +
+                  'Claude plan); set its UUID only to choose another.'
+                : '');
+            hint.set_visible(web);
+        };
+        sync();
+
+        sourceRow.connect('notify::selected', () => {
+            const source = sources[sourceRow.get_selected()];
+            if (source && source !== settings.get_string('claude-auth-source')) {
+                settings.set_string('claude-auth-source', source);
+            }
+            sync();
+        });
     }
 
     _buildZaiPage(window, settings) {

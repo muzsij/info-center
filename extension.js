@@ -197,6 +197,10 @@ class InfoCenterIndicator extends PanelMenu.Button {
         this._settingsChangedId = this._settings.connect('changed', (_settings, key) => {
             if (key === 'refresh-interval') {
                 this._restartTimer('claude');
+            } else if (key === 'claude-auth-source' || key === 'claude-session-key' ||
+                       key === 'claude-web-org') {
+                // Token source switched (or its credentials): start over on it.
+                this._claude.resetSource();
             } else if (key === 'zai-refresh-interval') {
                 this._restartTimer('zai');
             } else if (key === 'zai-api-key') {

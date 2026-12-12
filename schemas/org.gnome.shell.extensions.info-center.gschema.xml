@@ -61,6 +61,26 @@
       <summary>Display mode</summary>
       <description>How to display usage in the panel: 'text' for percentage text, 'bar' for a progress bar, or 'both' for both</description>
     </key>
+    <key name="claude-auth-source" type="s">
+      <choices>
+        <choice value="credentials"/>
+        <choice value="desktop"/>
+        <choice value="web"/>
+      </choices>
+      <default>'credentials'</default>
+      <summary>Claude usage token source</summary>
+      <description>Where the Claude usage token comes from: 'credentials' reads Claude Code's ~/.claude/.credentials.json and refreshes the token itself when it expires (writing the rotated token back), 'desktop' reads the token Claude Desktop passes to its running Code sessions, 'web' calls claude.ai with the browser's sessionKey cookie.</description>
+    </key>
+    <key name="claude-session-key" type="s">
+      <default>''</default>
+      <summary>claude.ai sessionKey</summary>
+      <description>Value of the claude.ai sessionKey cookie (sk-ant-sid01-…), used by the 'web' token source.</description>
+    </key>
+    <key name="claude-web-org" type="s">
+      <default>''</default>
+      <summary>claude.ai organization UUID</summary>
+      <description>Organization whose usage the 'web' token source shows. Leave empty to pick the one with a Claude plan automatically.</description>
+    </key>
     <key name="claude-compact-view" type="b">
       <default>false</default>
       <summary>Claude compact dropdown view</summary>
