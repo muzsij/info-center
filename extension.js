@@ -14,14 +14,15 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {ClaudeUsage} from './lib/services/claudeUsage.js';
 import {ZaiUsage} from './lib/services/zai.js';
 import {OpenAiUsage} from './lib/services/openai.js';
-import {Redmine} from './lib/services/redmine.js';
+import {RedmineServers} from './lib/services/redmineServers.js';
 import {ClickUp} from './lib/services/clickup.js';
 import {Hubstaff} from './lib/services/hubstaff.js';
 import {EarningsGoal} from './lib/services/earningsGoal.js';
+import {migrateLegacyServer} from './lib/shared/redmineConfig.js';
 
 const InfoCenterIndicator = GObject.registerClass(
 class InfoCenterIndicator extends PanelMenu.Button {
-    _init(extensionPath, settings, openPreferences) {
+    _init(extensionPath, settings, openPreferences, requestRebuild) {
         // menuAlignment 0.5 centers the dropdown under the icon (0.0 would pin
         // its left edge to the icon centre, so it hung off to the right); the
         // boxpointer still clamps the menu to the monitor when it would overflow.
@@ -143,13 +144,14 @@ class InfoCenterIndicator extends PanelMenu.Button {
         // The earnings goal sums the Redmine and Hubstaff month earnings, so both
         // nudge it to re-evaluate whenever their earnings may have changed.
         const onEarningsChanged = () => this._goal?.update();
-        this._redmine = new Redmine(
-            this._settings, getSession, this._extensionPath, onEarningsChanged);
+        this._redmine = new RedmineServers(
+            this._settings, getSession, this._extensionPath, onEarningsChanged,
+            requestRebuild);
         this._clickup = new ClickUp(this._settings, getSession, this._extensionPath);
         this._hubstaff = new Hubstaff(
             this._settings, getSession, this._extensionPath, onEarningsChanged);
         this._goal = new EarningsGoal(this._settings, [
-            {name: 'Redmine', module: this._redmine},
+            ...this._redmine.earningsSources(),
             {name: 'Hubstaff', module: this._hubstaff},
         ]);
 
@@ -217,6 +219,11 @@ class InfoCenterIndicator extends PanelMenu.Button {
                 this._updateDisplayMode();
             } else if (key === 'redmine-refresh-interval') {
                 this._restartTimer('redmine');
+            } else if (key === 'redmine-max-tasks') {
+                // Only how much of the fetched data is listed: no refetch.
+                this._redmine.rerenderTasks();
+            } else if (key === 'clickup-max-tasks') {
+                this._clickup.rerender();
             } else if (key === 'clickup-refresh-interval') {
                 this._restartTimer('clickup');
             } else if (key === 'clickup-api-token') {
@@ -238,12 +245,6 @@ class InfoCenterIndicator extends PanelMenu.Button {
                 // rerender() is a no-op without cached data, but a rate change
                 // can still switch this source on/off for the earnings goal.
                 this._goal.update();
-            } else if (key === 'redmine-hourly-rate' || key === 'redmine-currency' ||
-                       key === 'redmine-currency-decimals') {
-                // Same as Hubstaff: earnings derive from the already-fetched
-                // monthly time, so re-render locally instead of refetching.
-                this._redmine.rerender();
-                this._goal.update();
             } else if (key === 'goal-monthly-income' || key === 'goal-currency' ||
                        key === 'goal-currency-decimals' || key === 'goal-tolerance') {
                 // Derived from the already-rendered earnings; no fetch needed.
@@ -257,17 +258,6 @@ class InfoCenterIndicator extends PanelMenu.Button {
                 this._recreateSession();
             } else if (key === 'icon-style') {
                 this._updateIconStyle();
-            } else if (
-                key === 'redmine-url' ||
-                key === 'redmine-api-key' ||
-                key === 'redmine-projects' ||
-                key === 'redmine-project-names' ||
-                key === 'redmine-statuses' ||
-                key === 'redmine-tasks-all-projects'
-            ) {
-                // Toggling project/status checkboxes in prefs writes a key per
-                // click; debounce so a flurry of changes triggers one fetch.
-                this._scheduleRedmineRefresh();
             }
         });
 
@@ -378,23 +368,6 @@ class InfoCenterIndicator extends PanelMenu.Button {
         this._hubstaff.refresh();
     }
 
-    // Coalesce rapid redmine-* settings changes (e.g. ticking several project
-    // checkboxes in prefs) into a single refresh.
-    _scheduleRedmineRefresh() {
-        if (this._redmineRefreshId) {
-            GLib.source_remove(this._redmineRefreshId);
-        }
-        this._redmineRefreshId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT,
-            400,
-            () => {
-                this._redmineRefreshId = null;
-                this._redmine.refresh();
-                return GLib.SOURCE_REMOVE;
-            }
-        );
-    }
-
     // Apply the color/monochrome choice to both panel logos (Claude and GLM), so
     // toggling monochrome desaturates the whole panel consistently.
     _updateIconStyle() {
@@ -446,10 +419,6 @@ class InfoCenterIndicator extends PanelMenu.Button {
         for (const name of Object.keys(this._timers)) {
             this._stopTimer(name);
         }
-        if (this._redmineRefreshId) {
-            GLib.source_remove(this._redmineRefreshId);
-            this._redmineRefreshId = null;
-        }
         this._claude.destroy();
         this._zai.destroy();
         this._openai.destroy();
@@ -472,15 +441,17 @@ class InfoCenterIndicator extends PanelMenu.Button {
 export default class InfoCenterExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
+        migrateLegacyServer(this._settings, this.path);
         this._placeIndicator();
 
         this._placementChangedId = this._settings.connect('changed', (_settings, key) => {
             // The compact-view toggles change the dropdown's section layout, which
             // is built once in each module's buildMenu — recreate the whole
             // indicator (like a placement change) so the menu is rebuilt fresh.
+            // Same for adding/removing a Redmine server.
             if (key === 'panel-box' || key === 'panel-position' ||
                 key === 'claude-compact-view' || key === 'zai-compact-view' ||
-                key === 'openai-compact-view') {
+                key === 'openai-compact-view' || key === 'redmine-servers') {
                 this._schedulePlaceIndicator();
             }
         });
@@ -511,7 +482,8 @@ export default class InfoCenterExtension extends Extension {
         this._indicator = new InfoCenterIndicator(
             this.path,
             this._settings,
-            () => this.openPreferences()
+            () => this.openPreferences(),
+            () => this._schedulePlaceIndicator()
         );
 
         const validBoxes = ['left', 'center', 'right'];

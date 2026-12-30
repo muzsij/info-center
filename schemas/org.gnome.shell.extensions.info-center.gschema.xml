@@ -11,6 +11,12 @@
       <summary>Redmine refresh interval</summary>
       <description>How often to refresh Redmine data in seconds</description>
     </key>
+    <key name="redmine-max-tasks" type="i">
+      <range min="1" max="50"/>
+      <default>3</default>
+      <summary>Redmine tasks shown per section</summary>
+      <description>How many tasks the Redmine Today and Tomorrow sections list each; the rest is summed up in a link to Redmine.</description>
+    </key>
     <key name="zai-refresh-interval" type="i">
       <default>300</default>
       <summary>GLM (z.ai) refresh interval</summary>
@@ -136,55 +142,69 @@
       <summary>Proxy URL</summary>
       <description>HTTP proxy URL (e.g., http://localhost:11809). Leave empty to use no proxy.</description>
     </key>
+    <key name="redmine-servers" type="as">
+      <default>[]</default>
+      <summary>Redmine servers</summary>
+      <description>IDs of the configured Redmine servers, in display order. Each server's own settings live in the relocatable org.gnome.shell.extensions.info-center.redmine-server schema, at redmine/ID/ under this schema's path.</description>
+    </key>
+    <!-- Legacy single-server keys. Only read by migrateLegacyServer()
+         (lib/shared/redmineConfig.js), which moves them into a
+         redmine-server entry and resets them here. -->
     <key name="redmine-url" type="s">
       <default>''</default>
-      <summary>Redmine URL</summary>
-      <description>Base URL of the Redmine server (e.g., https://redmine.example.com). Leave empty to disable.</description>
+      <summary>Legacy redmine-url</summary>
+      <description>Superseded by the per-server key of the same name; migrated automatically.</description>
     </key>
     <key name="redmine-api-key" type="s">
       <default>''</default>
-      <summary>Redmine API key</summary>
-      <description>API access key used to authenticate with the Redmine server.</description>
+      <summary>Legacy redmine-api-key</summary>
+      <description>Superseded by the per-server key of the same name; migrated automatically.</description>
     </key>
     <key name="redmine-projects" type="as">
       <default>[]</default>
-      <summary>Selected Redmine projects</summary>
-      <description>IDs of the Redmine projects to fetch data from.</description>
+      <summary>Legacy redmine-projects</summary>
+      <description>Superseded by the per-server key of the same name; migrated automatically.</description>
     </key>
     <key name="redmine-project-names" type="a{ss}">
       <default>{}</default>
-      <summary>Redmine project names</summary>
-      <description>Map of Redmine project ID to display name, used to label projects in the panel menu.</description>
+      <summary>Legacy redmine-project-names</summary>
+      <description>Superseded by the per-server key of the same name; migrated automatically.</description>
     </key>
     <key name="redmine-statuses" type="as">
       <default>[]</default>
-      <summary>Selected Redmine task statuses</summary>
-      <description>IDs of the Redmine issue statuses that count for the Today and Tomorrow sections.</description>
+      <summary>Legacy redmine-statuses</summary>
+      <description>Superseded by the per-server key of the same name; migrated automatically.</description>
     </key>
     <key name="redmine-hourly-rate" type="d">
       <default>0.0</default>
-      <summary>Redmine hourly rate</summary>
-      <description>Hourly pay rate used to estimate earnings (logged time × rate), shown in a tooltip when hovering the monthly time. Set to 0 to disable the earnings tooltip.</description>
+      <summary>Legacy redmine-hourly-rate</summary>
+      <description>Superseded by the per-server key of the same name; migrated automatically.</description>
     </key>
     <key name="redmine-currency" type="s">
       <default>''</default>
-      <summary>Redmine currency label</summary>
-      <description>Currency label appended to estimated earnings (e.g. USD, EUR, $).</description>
+      <summary>Legacy redmine-currency</summary>
+      <description>Superseded by the per-server key of the same name; migrated automatically.</description>
     </key>
     <key name="redmine-currency-decimals" type="i">
       <default>2</default>
-      <summary>Redmine earnings decimal places</summary>
-      <description>Number of decimal places to round estimated earnings to. May be negative to round to higher place values (e.g. -2 rounds to the nearest 100).</description>
+      <summary>Legacy redmine-currency-decimals</summary>
+      <description>Superseded by the per-server key of the same name; migrated automatically.</description>
     </key>
     <key name="redmine-tasks-all-projects" type="b">
       <default>false</default>
-      <summary>Show tasks from all projects</summary>
-      <description>When enabled, the Today and Tomorrow task sections show issues from every project assigned to you, ignoring the selected projects. The monthly time totals still follow the selected projects.</description>
+      <summary>Legacy redmine-tasks-all-projects</summary>
+      <description>Superseded by the per-server key of the same name; migrated automatically.</description>
     </key>
     <key name="clickup-refresh-interval" type="i">
       <default>300</default>
       <summary>ClickUp refresh interval</summary>
       <description>How often to refresh ClickUp data in seconds</description>
+    </key>
+    <key name="clickup-max-tasks" type="i">
+      <range min="1" max="50"/>
+      <default>3</default>
+      <summary>ClickUp tasks shown per section</summary>
+      <description>How many tasks the ClickUp Today and Tomorrow sections list each; the rest is summed up in a link to ClickUp.</description>
     </key>
     <key name="clickup-api-token" type="s">
       <default>''</default>
@@ -250,6 +270,60 @@
       <default>5</default>
       <summary>Income goal on-pace tolerance</summary>
       <description>How far (in percent) earnings may be below or above the pace for today and still count as on pace (green). Below that the bar turns yellow (behind), above it blue (ahead).</description>
+    </key>
+  </schema>
+  <!-- One Redmine server. Relocatable: instantiated once per ID listed in
+       redmine-servers. -->
+  <schema id="org.gnome.shell.extensions.info-center.redmine-server">
+    <key name="redmine-name" type="s">
+      <default>''</default>
+      <summary>Redmine server name</summary>
+      <description>Display name used in the dropdown section titles. Leave empty to use the host name (or just "Redmine" when there is only one server).</description>
+    </key>
+    <key name="redmine-url" type="s">
+      <default>''</default>
+      <summary>Redmine URL</summary>
+      <description>Base URL of the Redmine server (e.g., https://redmine.example.com). Leave empty to disable.</description>
+    </key>
+    <key name="redmine-api-key" type="s">
+      <default>''</default>
+      <summary>Redmine API key</summary>
+      <description>API access key used to authenticate with the Redmine server.</description>
+    </key>
+    <key name="redmine-projects" type="as">
+      <default>[]</default>
+      <summary>Selected Redmine projects</summary>
+      <description>IDs of the Redmine projects to fetch data from.</description>
+    </key>
+    <key name="redmine-project-names" type="a{ss}">
+      <default>{}</default>
+      <summary>Redmine project names</summary>
+      <description>Map of Redmine project ID to display name, used to label projects in the panel menu.</description>
+    </key>
+    <key name="redmine-statuses" type="as">
+      <default>[]</default>
+      <summary>Selected Redmine task statuses</summary>
+      <description>IDs of the Redmine issue statuses that count for the Today and Tomorrow sections.</description>
+    </key>
+    <key name="redmine-hourly-rate" type="d">
+      <default>0.0</default>
+      <summary>Redmine hourly rate</summary>
+      <description>Hourly pay rate used to estimate earnings (logged time × rate), shown in a tooltip when hovering the monthly time. Set to 0 to disable the earnings tooltip.</description>
+    </key>
+    <key name="redmine-currency" type="s">
+      <default>''</default>
+      <summary>Redmine currency label</summary>
+      <description>Currency label appended to estimated earnings (e.g. USD, EUR, $).</description>
+    </key>
+    <key name="redmine-currency-decimals" type="i">
+      <default>2</default>
+      <summary>Redmine earnings decimal places</summary>
+      <description>Number of decimal places to round estimated earnings to. May be negative to round to higher place values (e.g. -2 rounds to the nearest 100).</description>
+    </key>
+    <key name="redmine-tasks-all-projects" type="b">
+      <default>false</default>
+      <summary>Show tasks from all projects</summary>
+      <description>When enabled, the Today and Tomorrow task sections show issues from every project assigned to you, ignoring the selected projects. The monthly time totals still follow the selected projects.</description>
     </key>
   </schema>
 </schemalist>

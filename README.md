@@ -39,7 +39,7 @@ The dropdown menu can show how many hours you have logged in Redmine this month,
 broken down per project. To set it up, open the extension preferences and switch
 to the **Redmine** tab:
 
-1. Enter your **Server URL** (e.g. `https://redmine.example.com`) and click apply.
+1. Click **+** in the **Servers** group, then enter the **Server URL** (e.g. `https://redmine.example.com`) and click apply.
 2. Enter your **API Key** (Redmine → *My account* → *API access key*) and click apply.
 3. Click **Fetch projects** and tick the projects you want to track.
 
@@ -47,9 +47,15 @@ The dropdown also lists the issues assigned to you that fall due **today** and
 **tomorrow** (by their start/due date span). Use the **Status** filter to limit
 these lists to specific issue statuses, and the **all projects** toggle to include
 tasks from every project rather than only the ones ticked above. Each issue is a
-link that opens it in Redmine.
+link that opens it in Redmine. Each list shows at most **Tasks per Section** issues
+(3 by default); the rest is summed up in a link to the server's issue list.
 
-Leave the Server URL empty to disable the integration — the Redmine section is
+You can add several servers, each with its own name, API key, projects, statuses, and
+hourly rate. Every server gets its own sections in the dropdown, titled with its name
+(or its host name if you leave the name empty). All servers count towards the monthly
+income goal; amounts are summed without conversion, so use one currency.
+
+Leave the Server URL empty to disable a server — the Redmine section is
 hidden from the panel menu until a URL, API key, and (for the monthly time totals)
 at least one project are set. Time entries are fetched for the current user
 (`user_id=me`) from the first day of the month through today, and everything is
@@ -91,7 +97,9 @@ Off by default. Open the extension preferences and switch to the **ClickUp** tab
 The dropdown then shows the open tasks assigned to you — across every Workspace
 the token can access — that fall due **today** and **tomorrow** (by their
 start/due date span; tasks without either date are not listed). Each task is a
-link that opens it in ClickUp. Clear the token to hide the sections.
+link that opens it in ClickUp. Each list shows at most **Tasks per Section** tasks
+(3 by default); the rest is summed up in a link to ClickUp. Clear the token to
+hide the sections.
 
 ## Hubstaff integration
 

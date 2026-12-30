@@ -6,6 +6,10 @@ import Soup from 'gi://Soup';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import {
+    serverIds, openServer, addServer, removeServer, serverName, migrateLegacyServer,
+} from './lib/shared/redmineConfig.js';
+
 export default class InfoCenterPreferences extends ExtensionPreferences {
     // One Soup session reused by the project / status fetches, instead of a new
     // one per click (the prefs process is short-lived, but no reason to leak).
@@ -70,6 +74,7 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
 
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
+        migrateLegacyServer(settings, this.path);
 
         this._registerIcons(window);
         this._applyStyles(window);
@@ -147,6 +152,25 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         });
         settings.bind(intervalKey, refreshRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         group.add(refreshRow);
+        return group;
+    }
+
+    // The Redmine and ClickUp pages share this limit on their task lists.
+    _addMaxTasksRow(group, settings, key, service) {
+        const row = new Adw.SpinRow({
+            title: 'Tasks per Section',
+            subtitle: 'How many tasks Today and Tomorrow list each; the rest ' +
+                `becomes a link to ${service}`,
+            adjustment: new Gtk.Adjustment({
+                lower: 1,
+                upper: 50,
+                step_increment: 1,
+                page_increment: 5,
+                value: settings.get_int(key),
+            }),
+        });
+        settings.bind(key, row, 'value', Gio.SettingsBindFlags.DEFAULT);
+        group.add(row);
     }
 
     // The Redmine and Hubstaff pages have identical Earnings groups, differing
@@ -668,15 +692,154 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         });
         window.add(page);
 
-        this._buildGeneralGroup(page, settings, 'redmine-refresh-interval',
-            'Configure how Redmine data is refreshed',
+        const generalGroup = this._buildGeneralGroup(page, settings, 'redmine-refresh-interval',
+            'Configure how Redmine data is refreshed and listed',
             'How often to refresh Redmine data (in seconds)');
+        this._addMaxTasksRow(generalGroup, settings, 'redmine-max-tasks', 'Redmine');
 
+        const serversGroup = new Adw.PreferencesGroup({
+            title: 'Servers',
+            description: 'Every server has its own connection, projects, task ' +
+                'statuses and hourly rate, set below for the selected one',
+        });
+        page.add(serversGroup);
+
+        const buttons = new Gtk.Box({spacing: 6, valign: Gtk.Align.CENTER});
+        const addButton = new Gtk.Button({
+            icon_name: 'list-add-symbolic',
+            tooltip_text: 'Add server',
+            css_classes: ['flat'],
+        });
+        const removeButton = new Gtk.Button({
+            icon_name: 'user-trash-symbolic',
+            tooltip_text: 'Remove the selected server',
+            css_classes: ['flat'],
+        });
+        buttons.append(addButton);
+        buttons.append(removeButton);
+        serversGroup.set_header_suffix(buttons);
+
+        const serverRow = new Adw.ComboRow({title: 'Selected Server'});
+        serversGroup.add(serverRow);
+        const emptyRow = new Adw.ActionRow({
+            title: 'No servers yet',
+            subtitle: 'Add one with the + button',
+        });
+        serversGroup.add(emptyRow);
+
+        // The selected server's settings, with the groups editing them; replaced
+        // as a whole when another server is selected.
+        let current = null;
+
+        const label = (server) => serverName(server) || 'New server';
+
+        const showServer = (id) => {
+            if (current) {
+                current.cancellable.cancel();
+                current.groups.forEach(group => page.remove(group));
+                current = null;
+            }
+            if (!id) {
+                return;
+            }
+            const server = openServer(settings, this.path, id);
+            const groups = [];
+            const cancellable = new Gio.Cancellable();
+            // Stands in for the page, recording the groups added to it.
+            const container = {
+                add: group => {
+                    page.add(group);
+                    groups.push(group);
+                },
+            };
+            const autoFetch = this._buildRedmineServerGroups(
+                container, server, cancellable, () => syncServers(id));
+            current = {id, server, groups, cancellable, autoFetch};
+            if (page.get_mapped()) {
+                autoFetch();
+            }
+        };
+
+        // Rebuild the selector from the stored list and select `id` (or the
+        // first server). Replacing the model moves the selection around, so the
+        // selection handler is muted meanwhile.
+        let syncing = false;
+        const syncServers = (id) => {
+            const ids = serverIds(settings);
+            const names = ids.map(i => label(openServer(settings, this.path, i)));
+            const index = Math.max(0, ids.indexOf(id));
+
+            syncing = true;
+            serverRow.set_model(Gtk.StringList.new(names));
+            if (ids.length > 0) {
+                serverRow.set_selected(index);
+            }
+            syncing = false;
+
+            serverRow.set_visible(ids.length > 0);
+            emptyRow.set_visible(ids.length === 0);
+            removeButton.set_sensitive(ids.length > 0);
+
+            if (current?.id !== ids[index]) {
+                showServer(ids[index]);
+            }
+        };
+
+        serverRow.connect('notify::selected', () => {
+            if (!syncing) {
+                showServer(serverIds(settings)[serverRow.get_selected()]);
+            }
+        });
+        addButton.connect('clicked', () => syncServers(addServer(settings)));
+        removeButton.connect('clicked', () => {
+            const {id, server} = current;
+            const dialog = new Adw.AlertDialog({
+                heading: `Remove ${label(server)}?`,
+                body: 'Its URL, API key, project selection and hourly rate will ' +
+                    'be deleted. Nothing changes on the Redmine server.',
+            });
+            dialog.add_response('cancel', 'Cancel');
+            dialog.add_response('remove', 'Remove');
+            dialog.set_response_appearance('remove', Adw.ResponseAppearance.DESTRUCTIVE);
+            dialog.connect('response', (_dialog, response) => {
+                if (response === 'remove') {
+                    // Tear the groups down first, so no pending fetch or bound
+                    // row writes into the settings being wiped.
+                    showServer(null);
+                    removeServer(settings, this.path, id);
+                    syncServers(null);
+                }
+            });
+            dialog.present(window);
+        });
+
+        syncServers(null);
+
+        // Auto-fetch when the tab becomes visible.
+        page.connect('map', () => current?.autoFetch());
+    }
+
+    // The groups editing one Redmine server. `settings` is that server's own
+    // settings object; `cancellable` is cancelled when the groups are replaced.
+    // Returns a function that fetches the projects and statuses if the server
+    // has a URL and an API key.
+    _buildRedmineServerGroups(page, settings, cancellable, onNameChanged) {
         const connectionGroup = new Adw.PreferencesGroup({
             title: 'Connection',
             description: 'Configure access to your Redmine server',
         });
         page.add(connectionGroup);
+
+        const nameRow = new Adw.EntryRow({
+            title: 'Name (optional, shown in the section titles)',
+            show_apply_button: true,
+        });
+        nameRow.set_text(settings.get_string('redmine-name'));
+        nameRow.connect('apply', () => {
+            settings.set_string('redmine-name', nameRow.get_text().trim());
+            onNameChanged();
+        });
+        connectionGroup.add(nameRow);
 
         const urlRow = new Adw.EntryRow({
             title: 'Server URL',
@@ -685,6 +848,8 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         urlRow.set_text(settings.get_string('redmine-url'));
         urlRow.connect('apply', () => {
             settings.set_string('redmine-url', urlRow.get_text().trim());
+            // An unnamed server is listed by its host.
+            onNameChanged();
         });
         connectionGroup.add(urlRow);
 
@@ -772,20 +937,20 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
             'logged time', 'monthly time');
 
         const fetchAll = () => {
-            this._fetchProjects(settings, projectsGroup, projectRows, statusLabel, fetchButton);
-            this._fetchStatuses(settings, statusesGroup, statusRows);
+            this._fetchProjects(
+                settings, projectsGroup, projectRows, statusLabel, fetchButton, cancellable);
+            this._fetchStatuses(settings, statusesGroup, statusRows, cancellable);
         };
 
         fetchButton.connect('clicked', fetchAll);
 
-        // Auto-fetch when the tab becomes visible, if both fields are filled.
-        page.connect('map', () => {
+        return () => {
             const haveUrl = settings.get_string('redmine-url').trim() !== '';
             const haveKey = settings.get_string('redmine-api-key').trim() !== '';
             if (haveUrl && haveKey) {
                 fetchAll();
             }
-        });
+        };
     }
 
     _buildClickUpPage(window, settings) {
@@ -795,9 +960,10 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         });
         window.add(page);
 
-        this._buildGeneralGroup(page, settings, 'clickup-refresh-interval',
-            'Configure how ClickUp data is refreshed',
+        const generalGroup = this._buildGeneralGroup(page, settings, 'clickup-refresh-interval',
+            'Configure how ClickUp data is refreshed and listed',
             'How often to refresh ClickUp data (in seconds)');
+        this._addMaxTasksRow(generalGroup, settings, 'clickup-max-tasks', 'ClickUp');
 
         const connectionGroup = new Adw.PreferencesGroup({
             title: 'Connection',
@@ -975,8 +1141,9 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         goalGroup.add(toleranceRow);
 
         const goalHint = new Gtk.Label({
-            label: 'Earnings come from the hourly rates set on the Redmine and ' +
-                'Hubstaff pages and are summed, so use the same currency there. ' +
+            label: 'Earnings come from the hourly rates set for each Redmine ' +
+                'server and for Hubstaff and are summed without conversion, so ' +
+                'use the same currency everywhere. ' +
                 'The bar\'s center means exactly on pace for today (e.g. a ' +
                 '900 000 goal on day 10 of 30 expects 300 000): yellow and left ' +
                 'of center when behind, green around the center, blue and right ' +
@@ -990,11 +1157,12 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         goalGroup.add(goalHint);
     }
 
-    // GET a Redmine JSON endpoint; calls onResult(error, data) exactly once.
+    // GET a Redmine JSON endpoint; calls onResult(error, data) exactly once —
+    // or never, if `cancellable` is cancelled first (the widgets are gone then).
     // Soup.Message.new returns null for an unparseable URL (e.g. one entered
     // without a scheme) — surfaced as an error instead of the null deref
     // throwing out of the caller mid-way.
-    _redmineGet(url, apiKey, onResult) {
+    _redmineGet(url, apiKey, cancellable, onResult) {
         const message = Soup.Message.new('GET', url);
         if (!message) {
             onResult(new Error('invalid server URL'), null);
@@ -1005,8 +1173,11 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         this._prefsSession().send_and_read_async(
             message,
             GLib.PRIORITY_DEFAULT,
-            null,
+            cancellable,
             (sess, result) => {
+                if (cancellable.is_cancelled()) {
+                    return;
+                }
                 try {
                     const bytes = sess.send_and_read_finish(result);
 
@@ -1056,7 +1227,7 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         }
     }
 
-    _fetchStatuses(settings, statusesGroup, statusRows) {
+    _fetchStatuses(settings, statusesGroup, statusRows, cancellable) {
         const baseUrl = settings.get_string('redmine-url').trim().replace(/\/+$/, '');
         const apiKey = settings.get_string('redmine-api-key').trim();
 
@@ -1064,7 +1235,7 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
             return;
         }
 
-        this._redmineGet(`${baseUrl}/issue_statuses.json`, apiKey, (error, data) => {
+        this._redmineGet(`${baseUrl}/issue_statuses.json`, apiKey, cancellable, (error, data) => {
             // Statuses are optional; surface nothing on failure.
             if (error) {
                 return;
@@ -1083,7 +1254,7 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         });
     }
 
-    _fetchProjects(settings, projectsGroup, projectRows, statusLabel, fetchButton) {
+    _fetchProjects(settings, projectsGroup, projectRows, statusLabel, fetchButton, cancellable) {
         const baseUrl = settings.get_string('redmine-url').trim().replace(/\/+$/, '');
         const apiKey = settings.get_string('redmine-api-key').trim();
 
@@ -1100,7 +1271,7 @@ export default class InfoCenterPreferences extends ExtensionPreferences {
         fetchButton.set_sensitive(false);
         setStatus('Fetching projects…');
 
-        this._redmineGet(`${baseUrl}/projects.json?limit=100`, apiKey, (error, data) => {
+        this._redmineGet(`${baseUrl}/projects.json?limit=100`, apiKey, cancellable, (error, data) => {
             fetchButton.set_sensitive(true);
 
             if (error) {
